@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# wol — a small Wake-on-LAN CLI with an interactive menu.
+# Sends magic packets using `wakeonlan`.
+#
+# Config: $WOL_CONF, or wol.conf next to this script.
+# Format: Name|MAC|Notes   (one target per line; # comments allowed)
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CONF="${WOL_CONF:-$SCRIPT_DIR/wol.conf}"
+
+if [[ ! -f "$CONF" && -f "$SCRIPT_DIR/wol.conf.example" ]]; then
+    cp "$SCRIPT_DIR/wol.conf.example" "$CONF"
+    echo "Created $CONF from wol.conf.example"
+fi
+
+if [[ ! -f "$CONF" ]]; then
+    echo "Config not found: $CONF"
+    echo "Copy wol.conf.example to wol.conf and edit it (or set WOL_CONF)."
+    exit 1
+fi
+
+declare -A TARGETS
+
+load_targets() {
+    TARGETS=()
+    while IFS='|' read -r name mac note; do
+        [[ -z "$name" || "$name" =~ ^[[:space:]]*# ]] && continue
+        TARGETS["$name"]="$mac"
+    done < "$CONF"
+}
+
+show_menu() {
+    echo ""
+    echo "=== Wake-on-LAN ==="
+    local i=1
+    for name in "${!TARGETS[@]}"; do
+        printf "  %d) %-15s %s\n" "$i" "$name" "${TARGETS[$name]}"
+        ((i++)) || true
+    done
+    echo "  a) Add target"
+    echo "  r) Remove target"
+    echo "  q) Quit"
+    echo ""
+}
+
+name_by_index() {
+    local want="$1" i=1
+    for name in "${!TARGETS[@]}"; do
+        if [[ "$i" == "$want" ]]; then
+            printf '%s\n' "$name"
+            return 0
+        fi
+        ((i++)) || true
+    done
+    return 1
+}
+
+send_wol() {
+    local name="$1"
+    local mac="${TARGETS[$name]}"
+    if [[ -z "$mac" || "$mac" == "TBD" ]]; then
+        echo "MAC address for '$name' is not set. Edit $CONF"
+        return 1
+    fi
+    echo "Sending magic packet to $name ($mac)..."
+    wakeonlan "$mac"
+    echo "Done."
+}
+
+add_target() {
+    read -rp "Name: " new_name
+    read -rp "MAC (xx:xx:xx:xx:xx:xx): " new_mac
+    read -rp "Note (optional): " new_note
+    if [[ -z "$new_name" || -z "$new_mac" ]]; then
+        echo "Name and MAC are required."
+        return 1
+    fi
+    printf '%s|%s|%s\n' "$new_name" "$new_mac" "$new_note" >> "$CONF"
+    echo "Added $new_name -> $new_mac"
+    load_targets
+}
+
+remove_target() {
+    read -rp "Number to remove: " num
+    local name
+    if ! name="$(name_by_index "$num")"; then
+        echo "Invalid selection."
+        return 1
+    fi
+    read -rp "Remove '$name'? [y/N] " ans
+    if [[ ! "$ans" =~ ^[Yy]$ ]]; then
+        echo "Cancelled."
+        return 0
+    fi
+    local tmp
+    tmp="$(mktemp)"
+    while IFS= read -r line; do
+        if [[ "$line" =~ ^[[:space:]]*$ || "$line" =~ ^[[:space:]]*# ]]; then
+            printf '%s\n' "$line" >> "$tmp"
+            continue
+        fi
+        if [[ "${line%%|*}" == "$name" ]]; then
+            continue
+        fi
+        printf '%s\n' "$line" >> "$tmp"
+    done < "$CONF"
+    mv -- "$tmp" "$CONF"
+    echo "Removed $name"
+    load_targets
+}
+
+load_targets
+
+while true; do
+    show_menu
+    read -rp "Select: " choice || break
+    case "$choice" in
+        q|Q) break ;;
+        a|A) add_target ;;
+        r|R) remove_target ;;
+        *)
+            if name="$(name_by_index "$choice" 2>/dev/null)"; then
+                send_wol "$name"
+            else
+                echo "Invalid selection."
+            fi
+            ;;
+    esac
+done

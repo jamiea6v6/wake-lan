@@ -1,0 +1,5 @@
+# WOL targets — format: Name|MAC|Notes
+# One target per line. Lines starting with # are ignored.
+# Replace TBD with the real MAC (xx:xx:xx:xx:xx:xx).
+server1|TBD|example server 1
+server2|TBD|example server 2
